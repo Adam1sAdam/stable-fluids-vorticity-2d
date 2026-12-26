@@ -13,7 +13,7 @@
 | `velocity` / `velocity_new` | 二維向量場 | 速度場的雙緩衝 |
 | `density` / `density_new` | 二維純量場 | 煙霧密度的雙緩衝 |
 | `pressure` / `pressure_new` | 二維純量場 | 壓力 Poisson 方程式的 Jacobi 緩衝 |
-| `divergence` | 二維向量場 | 速度場散度 |
+| `divergence` | 二維純量場 | 速度場散度 |
 | `vorticity` | 二維純量場 | 提供 false-color 顯示的渦度資料 |
 | `ext_force` | 二維向量場 | 累積互動、浮力與發射器產生的外力 |
 
@@ -31,7 +31,7 @@
 
 ### 外力與來源
 
-滑鼠筆刷以平滑的二次權重逐格累加動量與密度。`step()` 還會：
+滑鼠筆刷以平滑的權重 $w = (1 - d^2 / R^2)^2$（對距離平方為 quadratic、對距離 $d$ 為 quartic）逐格累加動量與密度。`step()` 還會：
 
 1. 在網格底部持續注入密度與向上動量。
 2. 根據局部密度施加熱浮力。
@@ -50,13 +50,19 @@ $$
 
 ### Diffuse
 
-速度擴散使用 20 次 Jacobi 迭代求解：
+速度擴散以 double buffering 連續執行 20 次 explicit diffusion smoothing（鄰格加權平均）：
 
 $$
-(\mathbf{I}-\nu\Delta t\nabla^2)\mathbf{u}^{*}=\mathbf{u}
+\mathbf{u}^{(k+1)}_{i,j}=\frac{\mathbf{u}^{(k)}_{i,j}+\alpha\left(\mathbf{u}^{(k)}_{i-1,j}+\mathbf{u}^{(k)}_{i+1,j}+\mathbf{u}^{(k)}_{i,j-1}+\mathbf{u}^{(k)}_{i,j+1}\right)}{1+4\alpha}
 $$
 
-係數採用 `alpha = dt * viscosity`，不沿用舊 CPU 程式中的解析度平方尺度，避免解析度提升後過度擴散。
+等價於以有效係數 $\frac{\alpha}{1+4\alpha}$ 連做 20 次 discrete Laplacian 更新：
+
+$$
+\mathbf{u}^{(k+1)}_{i,j}=\mathbf{u}^{(k)}_{i,j}+\frac{\alpha}{1+4\alpha}\left(\mathbf{u}^{(k)}_{i-1,j}+\mathbf{u}^{(k)}_{i+1,j}+\mathbf{u}^{(k)}_{i,j-1}+\mathbf{u}^{(k)}_{i,j+1}-4\mathbf{u}^{(k)}_{i,j}\right)
+$$
+
+係數採用 `alpha = dt * viscosity`（未乘上解析度平方），避免解析度提升後過度擴散。
 
 ### Semi-Lagrangian Advection
 
@@ -66,7 +72,7 @@ $$
 \mathbf{x}_{prev}=\mathbf{x}-\Delta t\,\mathbf{u}(\mathbf{x})
 $$
 
-追蹤點使用雙線性插值取得數值；取樣點會被限制在可用範圍內，避免越界。
+追蹤點($\mathbf{x}_{prev}$)使用雙線性插值取得數值；取樣點會被限制在可用範圍內，避免越界。
 
 ### Project
 
@@ -82,22 +88,27 @@ $$
 
 ```mermaid
 flowchart TD
-    A[FluidSolver 初始化或 reset] --> B[main.py 呼叫 add_interaction]
-    B --> C[step 開始]
-    C --> D[保留本幀 ext_force]
-    D --> E[加入 emitter 與 thermal buoyancy]
-    E --> F[套用滑鼠動量與密度]
-    F --> G[套用 external force 到速度場]
-    G --> H[計算 vorticity]
-    H --> I[套用 Vorticity Confinement]
-    I --> J[20 次 Jacobi velocity diffusion]
-    J --> K[Semi-Lagrangian advect velocity]
-    K --> L[計算 divergence]
-    L --> M[40 次 Jacobi pressure solve]
-    M --> N[扣除 pressure gradient]
-    N --> O[套用 no-slip boundary]
-    O --> P[Semi-Lagrangian advect density]
-    P --> Q[交換 density / density_new]
-    Q --> R[清除 ext_force]
-    R --> S[密度與速度供 UI 讀取]
+    A["FluidSolver 初始化或 reset"] --> B["main.py 呼叫 add_interaction（若有輸入）：寫入 ext_force 與 density"]
+    B --> C
+
+    subgraph step["step()"]
+        C["step 開始"] --> E["加入 emitter 與 thermal buoyancy"]
+        E --> G["套用 external force 到 velocity"]
+        G --> H["計算 vorticity"]
+        H --> I["套用 Vorticity Confinement"]
+        I --> J["20 次 explicit velocity diffusion smoothing"]
+        J --> K["Semi-Lagrangian advect velocity 至 velocity_new"]
+        K --> K2["將 velocity_new 複製回 velocity"]
+        K2 --> K3["套用 density updraft（依密度抬升向上速度）"]
+        K3 --> L["計算 divergence"]
+        L --> L2["清空 pressure 與 pressure_new"]
+        L2 --> M["40 次 Jacobi pressure solve"]
+        M --> N["扣除 pressure gradient"]
+        N --> P["Semi-Lagrangian advect density 至 density_new"]
+        P --> Q["將 density_new 複製回 density"]
+        Q --> R["清除 ext_force"]
+    end
+
+    R --> S["UI 讀取 density 與 velocity"]
+    S -->|"下一影格"| B
 ```
