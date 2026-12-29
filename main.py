@@ -88,24 +88,48 @@ def main():
 
     prev_pos = None
 
+    PANEL_X, PANEL_Y, PANEL_W, PANEL_H = 0.02, 0.58, 0.30, 0.40
+
+    prev_pos = None
+    lmb_was_down = False
+    dragging_canvas = False
     while window.running:
-        # 1. 滑鼠左鍵拖曳注入煙霧與外力
-        if window.is_pressed(ti.ui.LMB):
+        # 1. 滑鼠左鍵拖曳注入煙霧與外力（排除 Controls 面板上的點擊與拖曳）
+        lmb_down = window.is_pressed(ti.ui.LMB)
+        if lmb_down:
             curr_pos = window.get_cursor_pos()
-            if prev_pos is not None:
-                dx = curr_pos[0] - prev_pos[0]
-                dy = curr_pos[1] - prev_pos[1]
-                vel_x = dx * force_scale
-                vel_y = dy * force_scale
-            else:
-                vel_x = 0.0
-                vel_y = 0.0
-            solver.add_interaction(
-                curr_pos[0], curr_pos[1], vel_x, vel_y, dye_amount, brush_radius
+            ui_x = curr_pos[0]
+            # window.get_cursor_pos() 原點在左下角；gui.sub_window 原點在左上角
+            ui_y = 1.0 - curr_pos[1]
+            in_panel = (
+                PANEL_X <= ui_x <= PANEL_X + PANEL_W
+                and PANEL_Y <= ui_y <= PANEL_Y + PANEL_H
             )
-            prev_pos = curr_pos
+
+            # 只在按下的第一幀決定這次拖曳屬於畫布還是 UI
+            if not lmb_was_down:
+                dragging_canvas = not in_panel
+
+            if dragging_canvas:
+                if prev_pos is not None:
+                    dx = curr_pos[0] - prev_pos[0]
+                    dy = curr_pos[1] - prev_pos[1]
+                    vel_x = dx * force_scale
+                    vel_y = dy * force_scale
+                else:
+                    vel_x = 0.0
+                    vel_y = 0.0
+                solver.add_interaction(
+                    curr_pos[0], curr_pos[1], vel_x, vel_y, dye_amount, brush_radius
+                )
+                prev_pos = curr_pos
+            else:
+                prev_pos = None
         else:
             prev_pos = None
+            dragging_canvas = False
+
+        lmb_was_down = lmb_down
 
         # 2. 更新參數並推進物理步
         solver.set_params(
@@ -122,7 +146,7 @@ def main():
         canvas.set_image(pixels)
 
         # 4. UI 控制面板
-        with gui.sub_window("Controls", 0.02, 0.58, 0.30, 0.40):
+        with gui.sub_window("Controls", PANEL_X, PANEL_Y, PANEL_W, PANEL_H):
             dt = gui.slider_float("dt", dt, 0.004, 0.032)
             vorticity_eps = gui.slider_float("vorticity_eps", vorticity_eps, 0.0, 10.0)
             viscosity = gui.slider_float("viscosity", viscosity, 0.0, 0.01)
