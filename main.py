@@ -1,3 +1,4 @@
+from boids import Boids
 import taichi as ti
 from solver import FluidSolver
 
@@ -63,6 +64,11 @@ def main():
     window = ti.ui.Window("2D Smoke Simulation", (WIN_SIZE, WIN_SIZE), vsync=True)
     canvas = window.get_canvas()
     gui = window.get_gui()
+
+    # 初始化 Boids 系統
+    boids = Boids(count=60)
+    DEFAULT_BOIDS_ON = False
+    boids_on = DEFAULT_BOIDS_ON
 
     # 初始參數常數（方便 Reset 時一鍵還原）
     DEFAULT_DT = 0.016
@@ -139,11 +145,16 @@ def main():
             buoyancy=buoyancy,
             emitter_on=emitter_on,
         )
+        if boids_on:
+            boids.update(solver, dt=dt)
         solver.step()
 
         # 3. 繪製畫面
         render_field(display_mode, vort_scale)
         canvas.set_image(pixels)
+
+        if boids_on:
+            canvas.circles(boids.pos, radius=0.005, color=(0.0, 0.95, 1.0))
 
         # 4. UI 控制面板
         with gui.sub_window("Controls", PANEL_X, PANEL_Y, PANEL_W, PANEL_H):
@@ -152,6 +163,7 @@ def main():
             viscosity = gui.slider_float("viscosity", viscosity, 0.0, 0.01)
             buoyancy = gui.slider_float("buoyancy", buoyancy, 0.0, 3.0)
             emitter_on = gui.checkbox("emitter_on", emitter_on)
+            boids_on = gui.checkbox("boids_on", boids_on)
 
             gui.text("Display Mode")
             if gui.button("Inferno"):
@@ -169,6 +181,8 @@ def main():
                 buoyancy = DEFAULT_BUOYANCY
                 emitter_on = DEFAULT_EMITTER_ON
                 display_mode = DEFAULT_MODE
+                boids.reset()
+                boids_on = DEFAULT_BOIDS_ON
 
         window.show()
 
